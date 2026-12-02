@@ -1,0 +1,180 @@
+name: DharitrI Full Suite
+
+on:
+  workflow_call:
+    inputs:
+      rust-toolchain:
+        description: "Rust toolchain to use"
+        default: "stable"
+        required: false
+        type: string
+      runs-on:
+        description: "The type of machine to run all the jobs on"
+        default: "ubuntu-latest"
+        required: false
+        type: string
+      setup-runs-on:
+        description: "The type of machine to run the setup job on"
+        required: false
+        type: string
+      wasm-test-runs-on:
+        description: "The type of machine to run the Wasm Tests job on"
+        required: false
+        type: string
+      interactor-tests-runs-on:
+        description: "The type of machine to run the Interactor Tests job on"
+        required: false
+        type: string
+      test-coverage-runs-on:
+        description: "The type of machine to run the Test Coverage job on"
+        required: false
+        type: string
+      rust-target:
+        description: "Rust target to use"
+        default: "wasm32v1-none"
+        required: false
+        type: string
+      sc-meta-version:
+        description: "dharitri-sc-meta version"
+        default: ""
+        required: false
+        type: string
+      drt-go-scenario-version:
+        description: "sc-scenario-go version"
+        default: ""
+        required: false
+        type: string
+      wasm-opt-version:
+        description: "The wasm-opt version to use"
+        default: "108"
+        required: false
+        type: string
+      path-to-sc-meta:
+        description: "dharitri-sc-meta from local"
+        default: ""
+        required: false
+        type: string
+      clippy-args:
+        description: "cargo clippy arguments"
+        default: "--all-targets --all-features"
+        required: false
+        type: string
+      enable-contracts-size-report:
+        description: "Enable contracts size report"
+        default: true
+        required: false
+        type: boolean
+      enable-interactor-tests:
+        description: "Enable interactor tests"
+        default: false
+        required: false
+        type: boolean
+      enable-proxy-compare:
+        description: "Enable proxy compare check"
+        default: true
+        required: false
+        type: boolean
+      coverage-args:
+        description: "sc-meta test-coverage arguments"
+        default: "--output ./coverage.md"
+        required: false
+        type: string
+    secrets:
+      token:
+        description: "Github token"
+        required: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  setup:
+    name: Setup Environment
+    uses: ./.github/workflows/setup.yml
+    with:
+      rust-toolchain: ${{ inputs.rust-toolchain }}
+      runs-on: ${{ inputs.setup-runs-on || inputs.runs-on }}
+      rust-target: ${{ inputs.rust-target }}
+      sc-meta-version: ${{ inputs.sc-meta-version }}
+      drt-go-scenario-version: ${{ inputs.drt-go-scenario-version }}
+      wasm-opt-version: ${{ inputs.wasm-opt-version }}
+      path-to-sc-meta: ${{ inputs.path-to-sc-meta }}
+
+  build-contracts:
+    name: Build Contracts
+    needs: setup
+    uses: ./.github/workflows/build-contracts.yml
+    with:
+      rust-toolchain: ${{ inputs.rust-toolchain }}
+      runs-on: ${{ inputs.runs-on }}
+      rust-target: ${{ inputs.rust-target }}
+
+  wasm-tests:
+    name: Wasm tests
+    needs: build-contracts
+    uses: ./.github/workflows/wasm-tests.yml
+    with:
+      rust-toolchain: ${{ inputs.rust-toolchain }}
+      runs-on: ${{ inputs.wasm-test-runs-on || inputs.runs-on }}
+
+  interactor-tests:
+    name: Interactor tests
+    needs: build-contracts
+    if: inputs.enable-interactor-tests
+    uses: ./.github/workflows/interactor-tests.yml
+    with:
+      rust-toolchain: ${{ inputs.rust-toolchain }}
+      runs-on: ${{ inputs.interactor-tests-runs-on || inputs.runs-on }}
+
+  generate-report:
+    name: Generate Report
+    needs: build-contracts
+    if: inputs.enable-contracts-size-report
+    uses: ./.github/workflows/report.yml
+    with:
+      rust-toolchain: ${{ inputs.rust-toolchain }}
+      runs-on: ${{ inputs.runs-on }}
+
+  proxy-compare:
+    name: Proxy Compare
+    needs: setup
+    if: inputs.enable-proxy-compare
+    uses: ./.github/workflows/proxy-compare.yml
+    with:
+      rust-toolchain: ${{ inputs.rust-toolchain }}
+      runs-on: ${{ inputs.runs-on }}
+
+  test-coverage:
+    name: Test Coverage
+    needs: setup
+    uses: ./.github/workflows/coverage.yml
+    with:
+      rust-toolchain: ${{ inputs.rust-toolchain }}
+      runs-on: ${{ inputs.test-coverage-runs-on || inputs.runs-on }}
+      coverage-args: ${{ inputs.coverage-args }}
+
+  rust-tests:
+    name: Rust tests
+    uses: ./.github/workflows/rust-tests.yml
+    with:
+      rust-toolchain: ${{ inputs.rust-toolchain }}
+      runs-on: ${{ inputs.runs-on }}
+
+  clippy-check:
+    name: Clippy linter check
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: ${{ inputs.rust-toolchain }}
+          components: clippy
+      - uses: giraffate/clippy-action@v1
+        env:
+          RUSTFLAGS: ""
+        with:
+          github_token: ${{ github.token }}
+          clippy_flags: ${{ inputs.clippy-args }}
+
